@@ -8,7 +8,4 @@ dependencies:
     version: ^0.2.1
   http:
     url: github.com/toitlang/pkg-http
-    version: ^2.5.0
-  ntp:
-    url: github.com/toitlang/pkg-ntp
-    version: ^1.0.0
+    version: ^2.16.0

@@ -2,6 +2,38 @@ document.addEventListener("DOMContentLoaded", () => {
     const list = document.getElementById("network-list");
     const ssidInput = document.getElementById("ssid");
     const passwordInput = document.getElementById("password");
+    const noticeDiv = document.getElementById("portal-notice");
+    const setupCodeContainer = document.getElementById("setup-code-container");
+
+    function fetchPortalState() {
+        fetch("/portal.json")
+            .then(response => response.ok ? response.json() : null)
+            .then(data => {
+                if (!data) return;
+                if (data.notice && noticeDiv && !document.querySelector(".error")) {
+                    const p = document.createElement("p");
+                    p.className = "error";
+                    p.textContent = data.notice;
+                    noticeDiv.appendChild(p);
+                }
+                if (data["setup-code-required"] && setupCodeContainer && !document.getElementById("setup-code")) {
+                    const label = document.createElement("label");
+                    label.htmlFor = "setup-code";
+                    label.textContent = "Setup code:";
+                    const input = document.createElement("input");
+                    input.type = "text";
+                    input.id = "setup-code";
+                    input.name = "setup-code";
+                    input.required = true;
+                    input.autocomplete = "off";
+                    input.setAttribute("autocorrect", "off");
+                    input.setAttribute("autocapitalize", "none");
+                    setupCodeContainer.appendChild(label);
+                    setupCodeContainer.appendChild(input);
+                }
+            })
+            .catch(() => {});
+    }
 
     function fetchNetworks() {
         list.innerHTML = '<div class="loading-spinner"></div>';
@@ -50,5 +82,6 @@ document.addEventListener("DOMContentLoaded", () => {
         refreshBtn.addEventListener("click", fetchNetworks);
     }
 
+    fetchPortalState();
     fetchNetworks();
 });

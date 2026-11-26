@@ -201,3 +201,12 @@ input:focus {
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+
+.error {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(239, 68, 68, 0.6);
+  color: #fecaca;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}

@@ -9,6 +9,8 @@
 <body>
   <div class="container">
     <h1>Configure WiFi</h1>
+    {{error}}
+    <div id="portal-notice"></div>
     <form action="/" method="POST">
       <label for="ssid">Network Name (SSID):</label>
       <input type="text" id="ssid" name="ssid" required autocorrect="off" autocapitalize="none">
@@ -16,6 +18,8 @@
       <label for="password">Password:</label>
       <input type="password" id="password" name="password" autocorrect="off" autocapitalize="none">
       
+      {{setup-code-field}}
+      <div id="setup-code-container"></div>
       <input type="submit" value="Connect">
     </form>
 
