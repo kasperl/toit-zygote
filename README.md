@@ -1,231 +1,319 @@
 # Zygote
 
 In biology, the [zygote](https://en.wikipedia.org/wiki/Zygote) is the earliest
-developmental stage. This project also represents the first stage of development
-for [Toit](https://toitlang.org)-based projects that need to provide WiFi-based
-services that can be deployed on production devices and configured by the
-end-user.
+developmental stage. This library provides a two-container setup for
+[Toit](https://toitlang.org)-based devices that need WiFi provisioning via a
+captive portal, configurable security levels, and factory reset support.
 
-The source code for this project is governed by a very permissive [license](LICENSE),
-so feel free to copy the code and use it for your own purposes.
+The source code for this project is governed by a very permissive
+[license](LICENSE), so feel free to copy and adapt it for your own purposes.
 
 # Architecture
 
-The functionality of this example is split in two: The [application](src/main.toit)
-and the [setup](src/setup.toit). They are independent and installed in separate
-containers, because they never actually run at the same time. The idea is that the
-application can decide to go into setup mode and it does that by updating state
-stored in flash and rebooting. When the setup has completed, the setup does the
-reverse transition which reactivates the application with a (potentially) new
-configuration.
+The device software is split into two containers that never run at the same
+time: the **application** and the **setup** portal. Both share a
+`SetupConfig` and communicate through a small flash bucket managed by
+`zygote.mode`:
 
-### Container: Application
-The application is a small network-connected service that contacts an NTP
-server on the public internet as an example of using the configured WiFi. It can
-easily be extended to read measurements from sensors and publishing them through
-protocols like MQTT.
+1. On boot, both containers check `mode.RUNNING` (via `run-application-loop`
+   and `run-captive-portal-setup`). Only one stays alive; the other exits
+   immediately.
+2. When the device has never been configured—or when the `Reentry` policy or
+   an explicit `mode.run-setup` asks for setup—the application switches state
+   and reboots into setup mode.
+3. The setup container opens a WiFi access point and a captive portal (DNS +
+   HTTP). Once the user submits working credentials, the setup container saves
+   them, marks WiFi as configured, validates any pending OTA firmware, and
+   reboots back into the application.
 
-### Container: Setup
-The setup functionality relies on establishing a WiFi in AP (access point) mode
-and running a captive portal that redirects users that connect to the WiFi to
-a web page that asks them to update the WiFi credentials.
+### Validating OTA firmware
 
-It uses a simple DNS server to capture users and it runs an HTTP server that
-serves a web page with a submittable form that contains the updated SSID and
-password. The web page also lists the access points the device can see to make
-it easier to pick the right one.
+When firmware is installed over the network without Jaguar (for example with
+`jag firmware update --exclude-jaguar`), the ESP-IDF bootloader marks it as
+pending validation and rolls it back on the next reboot unless it is
+validated. Both `run-application-loop` and `run-captive-portal-setup` call
+`firmware.validate` automatically as soon as a WiFi connection succeeds.
 
-## Customizing the Portal
+# Choosing a security level
 
-You can customize the captive portal webpage by providing an `assets` payload
-when installing the setup container. The `src/setup.toit` script decodes these
-assets and serves them appropriately.
+Provisioning security is not one knob. It consists of three independent
+choices bundled in a `SetupSecurity`, which `SetupConfig` **requires** you to
+choose explicitly:
 
-There are three main ways to customize the portal:
+1. **Access point link (`ApSecurity`)**: who can join the setup WiFi and who
+   can sniff the traffic on it.
+   - `ApSecurity.open`: no WiFi password. Anyone within radio range can join
+     **and passively read everything typed into the portal**, including the
+     user's home WiFi password, because the captive portal uses plain HTTP.
+   - `ApSecurity.shared --password=…`: WPA2 with one passphrase across all
+     devices. Keeps casual passers-by out, but anyone who knows the shared
+     passphrase (from documentation or firmware) can join and decrypt
+     captured traffic.
+   - `ApSecurity.per-device --password-provider=(:: …)`: WPA2 with a unique
+     passphrase per device (typically printed on the device label). Protects
+     against both unauthorized joining and passive sniffing as long as the
+     label stays private.
 
-1. **CSS Customization**:
-   If you only want to restyle the default portal, you can provide a  
-   `style.css` file in your assets. The default portal will automatically  
-   include `<link rel="stylesheet" href="style.css">`.
-   See `assets/style.css` for an example.
+2. **Portal authorization (`PortalAuth`)**: who may submit new credentials.
+   - `PortalAuth.none`: anyone who can reach the portal can submit WiFi
+     credentials.
+   - `PortalAuth.setup-code --code-provider=(:: …) --max-attempts=5`:
+     requires a setup code (for example from a label or a device screen).
+     Compared in constant time. After `max-attempts` wrong tries the portal
+     locks out further submissions until the device reboots.
+     - *Note on lockout:* the failure counter lives in RAM and resets on
+       reboot (including when a setup timeout reboots an already-configured
+       device). Persisting the counter would cause flash wear and allow an
+       attacker to lock out the owner permanently.
+     - *Note on open APs:* over `ApSecurity.open`, the setup code is sent in
+       cleartext, so it stops opportunistic tampering but not an eavesdropper
+       present during setup.
 
-2. **HTML Injection**:
-   You can provide your own `index.html` (along with any other assets like  
-   images or CSS). If `index.html` is present in the assets, it will be served  
-   instead of the default portal.
-   To display the list of scanned access points, include the  
-   `{{access-points}}` tag in your HTML. The server will replace this tag with  
-   the generated HTML list of access points.
-   See `assets/index.html` for an example.
+3. **Re-entry policy (`Reentry`)**: when an already-configured device reopens
+   setup mode. (Devices that have never been configured, or whose saved WiFi
+   credentials were erased, always open setup.)
+   - `Reentry.automatic --after-failures=5 --min-outage=…`: reopens setup
+     after N consecutive connection failures spanning at least `min-outage`.
+     Someone who jams or deauthenticates the device for that duration can
+     force it into setup mode.
+   - `Reentry.manual`: reopens setup only when your application calls
+     `mode.run-setup` (for example on a physical button hold).
+   - `Reentry.never`: never reopens setup automatically or manually; recovery
+     is via `mode.factory-reset`.
 
-3. **JS Data Injection**:
-   For more dynamic pages, you can fetch the list of access points using  
-   JavaScript. The setup server provides a `/access-points.json` endpoint  
-   that returns a JSON array containing the `ssid` and `rssi` of each  
-   scanned network.
-   This allows you to dynamically build the DOM and refresh the list without  
-   reloading the entire page (though the actual network scan is only  
-   performed when the setup container starts, so reloading or re-fetching  
-   simply returns the cached scan results).
-   See `assets/dynamic.html` and `assets/app.js` for an example.
+## Presets and threat matrix
 
-### Setting Assets
-To inject these assets during development, you can create them with the 
-`toit tool assets` command, or simply pass the `--assets` flag to Jaguar.
-Assets may also be pre-compressed with `gzip` before adding them (detected
-automatically by the `0x1f 0x8b` gzip header and served with
-`Content-Encoding: gzip`). Note that `{{access-points}}` template substitution
-only runs on uncompressed `index.html`; gzip-compressed `index.html` pages
-should fetch `/access-points.json` via JavaScript instead.
+| Preset | AP link | Portal auth | Re-entry | Intended use |
+|---|---|---|---|---|
+| `SetupSecurity.open` | `open` | `none` | `automatic` | Hobby/lab devices, demos, or devices where open initial setup is acceptable |
+| `SetupSecurity.standard` | `per-device` | `none` | `automatic` (5 failures, 10 min) | Consumer devices with a per-device label password |
+| `SetupSecurity.strict` | `per-device` | `setup-code` | `manual` | Devices with sensitive data, actuators, or high-trust environments |
 
-However, since the Jaguar command line might not directly pack a folder of
-assets, you can create an encoded assets file first:
-``` sh
-toit tool assets create --assets portal.assets
-toit tool assets add --assets portal.assets index.html assets/index.html
-toit tool assets add --assets portal.assets style.css assets/style.css
-```
+| Threat | `open` / `none` | `shared` | `per-device` | + `setup-code` | `manual` / `never` re-entry |
+|---|---|---|---|---|---|
+| Passive sniffing of home WiFi password | Not protected | Weak (PSK is public) | Protected | — | — |
+| Stranger reprovisions device during setup | Not protected | Weak | Protected | Protected | Smaller window |
+| Attacker forces configured device into setup (jamming/deauth) | Not protected | Not protected | Not protected | — | Protected |
+| Evil-twin AP impersonating the device | Not protected | Not protected | Partially (user notices wrong AP key) | Not protected | — |
+| Extracting one device's flash exposes other devices | n/a | Compromised | Safe if provisioned per device; compromised if derived from a shared key | Same | n/a |
 
-Then install the setup container with the encoded assets:
-``` sh
-jag container install setup src/setup.toit -D jag.disabled -D jag.timeout=2m --assets portal.assets
-```
+> [!WARNING]
+> No portal setting makes plain-HTTP credential entry confidential on an open
+> access point. If you choose `SetupSecurity.open`, anyone within WiFi range
+> during provisioning can read the submitted WiFi password.
 
-# Development
+## Per-device secrets
 
-For development, I recommend using [Jaguar](https://github.com/toitlang/jaguar) and
-the Visual Studio code extension for Toit. You can find more information on how to
-get started in this [brief guide](https://github.com/toitlang/toit/discussions/244).
+The library provides two ways to supply a per-device password or setup code:
 
-Start by installing the packages the example depends on using:
-
-``` sh
-jag pkg install
-```
-
-As the next step, you will need to flash your device with firmware that contains
-the Jaguar service via a serial connection. Doing this will ask you for your WiFi
-credentials and you need to make sure that the device and your development host
-are on the same network:
-
-``` sh
-jag flash
-```
-
-You can configure the default WiFi credentials using `jag config wifi set`, so
-Jaguar will stop nagging you about this information whenever you flash.
-
-Now that Jaguar runs on your device, you can install the development version of
-the setup container that takes care of provisioning the WiFi in case your device
-loses connectivity. The setup container will establish a WiFi access point, so
-it needs to run with Jaguar disabled in order to not fight over the network. We
-provide a timeout to it too, so that any bugs in the code will lead to giving
-back control to Jaguar. Using the `jag.timeout` parameter jag will shut down
-the container automatically and give control back to `jag`.
-
-You install it like this:
-
-``` sh
-jag container install setup src/setup.toit -D jag.disabled -D jag.timeout=2m
-```
-
-Now you can start iterating on the main application by installing and
-re-installing the application container to test out the new code:
-
-``` sh
-jag container install app src/main.toit
-```
-
-# Deployment
-
-To flash the deployment firmware onto your device, you first need to build
-it. This involves compiling your app and adding it to a firmware envelope
-that contains the necessary
-
-``` sh
-make firmware
-```
-
-Now that you've built the firmware, you can flash it onto your device and
-leave the Jaguar service out of it. This will ask you for the default
-WiFi credentials again unless you have configured them using `jag config wifi set`.
-Upgrade to the deployment image via WiFi:
-
-```
-jag firmware update --exclude-jaguar build/firmware.envelope
-```
-
-or flash via a serial connection:
-
-```
-jag flash --exclude-jaguar build/firmware.envelope
-```
+- **Provisioned in NVS (`read-provisioned-secret`) — strongest:** write a
+  random secret to each device's flash bucket during manufacturing and print it
+  on the label. Compromising one device reveals nothing about any other.
+- **Derived (`derive-device-password`, `derive-device-setup-code`) — convenient:**
+  computes HMAC-SHA256 from a product key and the ESP32 MAC address. Nothing
+  needs to be flashed per device, **but anyone who extracts the key from one
+  device's firmware can compute the secrets of all devices.** Keep the key out
+  of source control and use a dedicated key per product.
 
 # Using Zygote as a package
 
-The setup container and the `mode` helpers can be reused as a
-[Toit package](https://docs.toit.io/language/package). Add the
-package to your project:
+Add the package to your project:
 
 ``` sh
 toit pkg install github.com/kasperl/toit-zygote
 ```
 
-Your setup container can then be as small as:
+Define the configuration once in a shared file (for example `config.toit`) so
+both containers use the same settings:
 
 ``` toit
-import zygote.setup show run-captive-portal-setup
+import zygote show *
 
-main:
-  // Use an empty password to bring up an open access point. The
-  // captive portal is the only thing the user needs to reach in order
-  // to complete provisioning, and shipping a default password that has
-  // to be looked up in the documentation tends to confuse end users.
-  run-captive-portal-setup --ssid="my-device" --password=""
+CONFIG ::= SetupConfig
+    --ssid="my-device"
+    --security=SetupSecurity.open
+    // For production devices, prefer .standard or .strict:
+    // --security=(SetupSecurity.standard
+    //     --password-provider=(:: read-provisioned-secret --bucket-path="my-app/secrets" --key="ap-password"))
 ```
 
-In your application container, drive the retry loop and hand control
-over to the setup container when WiFi keeps failing:
+Your setup container (`setup.toit`):
+
+``` toit
+import zygote show run-captive-portal-setup
+import .config
+
+main:
+  run-captive-portal-setup CONFIG
+```
+
+Your application container (`app.toit`):
 
 ``` toit
 import net
+import zygote show ConfigStore run-application-loop
 import zygote.mode as mode
+import .config
 
 main:
-  if not mode.RUNNING: return
-
-  // Devices that have never been configured (no firmware-baked WiFi
-  // credentials and no recorded `wifi-configured` flag) should hand
-  // control to the setup container immediately. We rely on the
-  // recorded flag rather than waiting for `net.open` to throw,
-  // because the SDK's WiFi service can hang indefinitely when no
-  // credentials are available instead of returning the
-  // "wifi ssid not provided" error to the caller.
-  if not mode.has-wifi-configuration:
-    mode.run-setup
-    return
-
-  retries := 0
-  while ++retries < RETRIES:
-    network/net.Interface? := null
-    exception := catch --trace:
-      network = net.open
-      mode.mark-wifi-configured
-      run network
-      retries = 0
-    if network: network.close
-    if exception and mode.is-missing-wifi-configuration-error exception:
-      mode.clear-wifi-configured
-      mode.run-setup
-    sleep PERIOD
-
-  // Persistently failing means the saved credentials are likely
-  // wrong; reboot into setup mode.
-  mode.run-setup
+  run-application-loop CONFIG: | network/net.Interface |
+    // Your application code runs here with an active `network`.
+    // Any uncaught exception closes the network and triggers a retry.
+    run-app network
 ```
 
-`mode.run-setup` reboots the device into setup mode, and
-`mode.run-application` does the reverse. `mode.has-wifi-configuration`
-returns true if either the firmware was built with WiFi credentials
-(`wifi.ssid` in the firmware config) or `mode.mark-wifi-configured`
-has been called previously.
+See [examples/](file:///home/cl/projects/toit-zygote/examples/app.toit) for a
+complete working two-container example.
+
+# Factory reset and `ConfigStore`
+
+If your application stores its configuration (API tokens, calibration, user
+settings) in `ConfigStore`, `mode.factory-reset` erases all of it together
+with the saved WiFi credentials and zygote state:
+
+``` toit
+import zygote show ConfigStore
+import zygote.mode as mode
+
+// Reading and writing application configuration:
+store := ConfigStore.open "com.example.my-app"
+store["server"] = "mqtt.example.com"
+store.close
+
+// Initiating a factory reset (for example on a long button press):
+mode.factory-reset
+```
+
+For buckets or flash regions that were not created through `ConfigStore`, pass
+them explicitly:
+
+``` toit
+mode.factory-reset
+    --buckets={"legacy-bucket": ["token", "user-id"]}
+    --regions=["my-log-region"]
+    // Or --all-flash-regions to delete every flash region.
+```
+
+Notes and guarantees:
+- **Crash safety:** `factory-reset` writes a reset plan before erasing, and
+  both `run-application-loop` and `run-captive-portal-setup` call
+  `mode.complete-pending-factory-reset` on startup. A power loss mid-reset
+  resumes and finishes on the next boot.
+- **After reboot:** unless WiFi credentials were baked into the firmware image
+  (`wifi.ssid`), the device has no WiFi configuration and reboots straight into
+  setup mode. Firmware-baked WiFi credentials cannot be deleted at runtime.
+- **Not a secure wipe:** erasing removes NVS entries and regions; someone with
+  physical flash access may recover old bytes unless ESP32 flash encryption is
+  enabled.
+
+# Customizing the portal
+
+You can customize the captive portal webpage by attaching an `assets` payload
+to the setup container:
+
+1. **CSS Customization:** include `style.css`. The default HTML automatically
+   adds `<link rel="stylesheet" href="style.css">` via `{{css-link}}`.
+2. **HTML Injection:** include `index.html` (and any images, scripts, or
+   fonts). The server substitutes:
+   - `{{access-points}}`: deduplicated HTML list of scanned SSIDs
+   - `{{error}}`: `<p class="error">...</p>` when a connection failed or form
+     input was invalid
+   - `{{setup-code-field}}`: the setup-code `<input>` when `PortalAuth.setup-code`
+     is active (a warning is logged at startup if a custom `index.html` omits it)
+   - `{{css-link}}`: `<link rel="stylesheet" href="style.css">` if `style.css`
+     is present
+3. **JS Data Injection:** fetch `/access-points.json` for `[{ssid, rssi}, ...]`
+   and `/portal.json` for `{"setup-code-required": bool, "notice": string?}`.
+   See `assets/dynamic.html` and `assets/app.js`.
+
+Assets may be pre-compressed with `gzip` (detected by the `0x1f 0x8b` header
+and served with `Content-Encoding: gzip`). Template substitution does not run
+on gzipped `index.html`; fetch `/access-points.json` and `/portal.json` via
+JavaScript instead.
+
+> [!NOTE]
+> Credentials must be submitted with `POST` (`application/x-www-form-urlencoded`).
+> `GET` submissions are rejected with HTTP 405 so WiFi passwords do not appear
+> in URLs or logs.
+
+Create and install an assets bundle:
+
+``` sh
+toit tool assets -e portal.assets create
+toit tool assets -e portal.assets add index.html assets/index.html
+toit tool assets -e portal.assets add style.css assets/style.css
+jag container install setup examples/setup.toit -D jag.disabled -D jag.timeout=2m --assets portal.assets
+```
+
+# Development and deployment
+
+For development, install [Jaguar](https://github.com/toitlang/jaguar) and
+install the dependencies:
+
+``` sh
+cd examples && jag pkg install
+```
+
+Flash Jaguar onto your device (configuring default WiFi credentials with
+`jag config wifi set`):
+
+``` sh
+jag flash
+```
+
+Install the setup container with Jaguar disabled and a timeout so bugs hand
+control back to Jaguar:
+
+``` sh
+jag container install setup examples/setup.toit -D jag.disabled -D jag.timeout=2m
+```
+
+Iterate on the application container:
+
+``` sh
+jag container install app examples/app.toit
+```
+
+To build deployment firmware without Jaguar (using the `1c0000` OTA partition
+size so both containers fit):
+
+``` sh
+make firmware
+```
+
+To verify the downloaded base envelope, pass its SHA-256 checksum via
+`ENVELOPE_SHA256=<sha256> make firmware`. Then update over WiFi or flash via
+serial:
+
+``` sh
+jag firmware update --exclude-jaguar build/firmware.envelope
+# or
+jag flash --exclude-jaguar build/firmware.envelope
+```
+
+# Testing
+
+Run the static analyzer, host unit tests, and snapshot builds:
+
+``` sh
+make analyze test snapshots
+```
+
+Hardware end-to-end test containers and instructions live in
+[tests/e2e/README.md](file:///home/cl/projects/toit-zygote/tests/e2e/README.md).
+
+> [!NOTE]
+> `pkg-dns-simple-server` logs malformed DNS packets with `catch --trace`,
+> which can produce stack traces in serial logs if a client sends unexpected
+> UDP traffic to port 53.
+
+# Migrating from older versions
+
+- Replace `src/main.toit` and `src/setup.toit` entry points with your own
+  files (see `examples/`), importing `zygote`.
+- Replace `run-captive-portal-setup --ssid=... --password=...` with
+  `run-captive-portal-setup CONFIG`. The old signature still exists as a
+  deprecated shim, except `--password` is now required (there is no default
+  `"12345678"` password).
+- Replace custom portal forms using `method="GET"` with `method="POST"`.
+- Replace `run-http` with `(Portal access-points).run network --port=...`.

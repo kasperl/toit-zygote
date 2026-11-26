@@ -8,6 +8,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
@@ -30,7 +33,7 @@ jobs:
     continue-on-error: ${{ matrix.allow-failure == true }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
 
       - name: Resolve Toit version
         id: resolve-toit
@@ -46,9 +49,9 @@ jobs:
             echo "version=$MATRIX_VERSION" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: toitlang/action-setup@v1
+      - uses: toitlang/action-setup@225ea215bcb42483cdcd1ab7484c0b8fb9e016e5  # v1
         with:
           toit-version: ${{ steps.resolve-toit.outputs.version }}
 
-      - name: Test
-        run: make test
+      - name: Analyze, test, and compile snapshots
+        run: make analyze test snapshots

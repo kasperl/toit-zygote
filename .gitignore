@@ -1,3 +1,9 @@
 /.packages/
 /build/
 /tests/.packages/
+/examples/.packages/
+/tests/e2e/.packages/
+/.idea/
+/.agent/
+/mdns
+/toit
