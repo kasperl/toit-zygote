@@ -16,12 +16,17 @@ run-application -> none:
 
 run-setup -> none:
   // Never persist the "setup" state from an unvalidated OTA image:
-  // `esp32.deep-sleep` before `firmware.validate` causes the ESP-IDF
-  // bootloader to abort the new image and roll back to the previous
-  // slot, which would otherwise wake up stuck in setup mode.
-  if not firmware.is-validation-pending:
+  // roll back to the previous firmware slot instead so it does not wake
+  // up stuck in setup mode. Use `firmware.rollback` (with `esp32.reset`
+  // fallback) rather than `esp32.deep-sleep`, because Toit builds ESP32
+  // bootloaders with `CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP`,
+  // which fast-boots from RTC memory and skips OTA rollback.
+  if firmware.is-validation-pending:
+    catch --trace: firmware.rollback
+    esp32.reset
+  else:
     ZYGOTE-STORE_[ZYGOTE-STATE-KEY_] = ZYGOTE-STATE-SETUP_
-  esp32.deep-sleep (Duration --ms=10)
+    esp32.deep-sleep (Duration --ms=10)
 
 has-wifi-configuration -> bool:
   if has-firmware-wifi-configuration_: return true
@@ -43,11 +48,26 @@ is-missing-wifi-configuration-error exception/any -> bool:
   return "$exception".contains "wifi ssid not provided"
 
 has-firmware-wifi-configuration_ -> bool:
-  ssid := firmware.config[WIFI-SSID-KEY_]
-  return ssid is string and ssid != ""
+  return (extract-firmware-wifi-ssid firmware.config) != null
+
+/**
+Extracts the embedded WiFi SSID from $config, or null if none is present.
+
+Toit's WiFi service reads `config["wifi"]["wifi.ssid"]` (populated by
+  `jag flash` and `toit tool firmware --config`), while custom configs may
+  set top-level `config["wifi.ssid"]`. Checks both.
+*/
+extract-firmware-wifi-ssid config/firmware.FirmwareConfig -> string?:
+  wifi-config := config[WIFI-CONFIG-KEY_]
+  if wifi-config is Map:
+    ssid := wifi-config.get WIFI-SSID-KEY_
+    if ssid is string and ssid != "": return ssid
+  ssid := config[WIFI-SSID-KEY_]
+  return (ssid is string and ssid != "") ? ssid : null
 
 ZYGOTE-STORE_               ::= storage.Bucket.open --flash "github.com/kasperl/toit-zygote"
 ZYGOTE-STATE-KEY_           ::= "state"
 ZYGOTE-STATE-SETUP_         ::= "setup"
 ZYGOTE-WIFI-CONFIGURED-KEY_ ::= "wifi-configured"
+WIFI-CONFIG-KEY_            ::= "wifi"
 WIFI-SSID-KEY_              ::= "wifi.ssid"
