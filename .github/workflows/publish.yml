@@ -16,4 +16,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Publish
-        uses: toitlang/pkg-publish@v1.5.0
+        uses: toitlang/pkg-publish@2fcd99a992a8ba390802b20b3ee478f52057f7aa  # v1.5.0

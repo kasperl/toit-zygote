@@ -1,0 +1,6 @@
+dependencies:
+  zygote:
+    path: ..
+  ntp:
+    url: github.com/toitlang/pkg-ntp
+    version: ^1.2.0
