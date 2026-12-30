@@ -18,6 +18,9 @@ all: test
 .PHONY: firmware
 firmware: build/firmware.envelope
 
+.PHONY: snapshots
+snapshots: build/app.snapshot build/setup.snapshot
+
 .PHONY: clean
 clean:
 	rm -rf build
@@ -32,6 +35,7 @@ build/CMakeCache.txt:
 
 .PHONY: install-pkgs
 install-pkgs: rebuild-cmake
+	$(TOIT) pkg install
 	cmake --build build --target install-pkgs
 
 .PHONY: test
