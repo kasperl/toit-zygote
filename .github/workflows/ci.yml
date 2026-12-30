@@ -14,10 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, windows-latest, macos-latest ]
-        toit-version: [ v2.0.0-alpha.190, latest ]
+        toit-version: [ v2.0.0-alpha.199, latest ]
         # Some toit releases ship without a toit-windows.tar.gz asset.
         # When that happens we still want CI to succeed; the pinned
-        # windows + v2.0.0-alpha.190 leg gives us real Windows
+        # windows + v2.0.0-alpha.199 leg gives us real Windows
         # coverage either way.
         include:
           - os: windows-latest
