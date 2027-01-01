@@ -242,7 +242,7 @@ handle-http-request_ request/http.Request writer/http.ResponseWriter access-poin
 
   if resource == "access-points.json":
     writer.headers.set "Content-Type" "application/json"
-    writer.write (json.encode (access-points.map: { "ssid": it.ssid, "rssi": it.rssi }))
+    writer.out.write (json.encode (access-points.map: { "ssid": it.ssid, "rssi": it.rssi }))
     return null
 
   if resource == "index.html":
@@ -255,7 +255,7 @@ handle-http-request_ request/http.Request writer/http.ResponseWriter access-poin
         "css-link": (ASSETS.contains "style.css") ? "<link rel=\"stylesheet\" href=\"style.css\">\n" : "",
       }
       writer.headers.set "Content-Type" "text/html"
-      writer.write (DEFAULT-CONNECTING.substitute: substitutions.get it --if-absent=(: "{{$it}}"))
+      writer.out.write (DEFAULT-CONNECTING.substitute: substitutions.get it --if-absent=(: "{{$it}}"))
       return credentials
 
   asset := ASSETS.get resource
@@ -272,21 +272,21 @@ handle-http-request_ request/http.Request writer/http.ResponseWriter access-poin
     is-gzipped := asset is ByteArray and asset.size >= 2 and asset[0] == 0x1f and asset[1] == 0x8b
     if is-gzipped:
       writer.headers.set "Content-Encoding" "gzip"
-      writer.write asset
+      writer.out.write asset
     else if resource == "index.html":
       substitutions := {
         "access-points": (access-points.map: "$(escape-html_ it.ssid)<br>").join "\n"
       }
       str := asset.to-string
-      writer.write (str.substitute: substitutions.get it --if-absent=(: "{{$it}}"))
+      writer.out.write (str.substitute: substitutions.get it --if-absent=(: "{{$it}}"))
     else:
-      writer.write asset
+      writer.out.write asset
     return null
 
   if resource != "index.html":
     writer.headers.set "Content-Type" "text/plain"
     writer.write-headers 404
-    writer.write "Not found: $resource"
+    writer.out.write "Not found: $resource"
     return null
 
   substitutions := {
@@ -294,5 +294,5 @@ handle-http-request_ request/http.Request writer/http.ResponseWriter access-poin
     "css-link": (ASSETS.contains "style.css") ? "<link rel=\"stylesheet\" href=\"style.css\">\n" : "",
   }
   writer.headers.set "Content-Type" "text/html"
-  writer.write (DEFAULT-INDEX.substitute: substitutions.get it --if-absent=(: "{{$it}}"))
+  writer.out.write (DEFAULT-INDEX.substitute: substitutions.get it --if-absent=(: "{{$it}}"))
   return null
