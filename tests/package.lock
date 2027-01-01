@@ -1,4 +1,4 @@
-sdk: ^2.0.0-alpha.190
+sdk: ^2.0.0-alpha.199
 prefixes:
   http: github.com/toitlang/pkg-http-2
   zygote: toit-zygote
@@ -8,13 +8,13 @@ packages:
     url: github.com/toitlang/pkg-dns-simple-server
     version: 0.2.1
   github.com/toitlang/pkg-http-2:
-    hash: b68f3f4a3c26bfdff2beca4fb5ac7bc182f20270
+    hash: 62d6e2aacf145ce70c59d9afb49478b8ac221352
     url: github.com/toitlang/pkg-http
-    version: 2.12.0
+    version: 2.17.0
   github.com/toitlang/pkg-ntp-1:
-    hash: e69bb1abc0d3d4aa7642eec3360e52744e4d011d
+    hash: 887f58d5015f5fc78faf887c89a3e1abba37175c
     url: github.com/toitlang/pkg-ntp
-    version: 1.1.0
+    version: 1.2.0
   toit-zygote:
     path: ..
     prefixes:

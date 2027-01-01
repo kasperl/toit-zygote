@@ -18,6 +18,9 @@ all: test
 .PHONY: firmware
 firmware: build/firmware.envelope
 
+.PHONY: snapshots
+snapshots: build/app.snapshot build/setup.snapshot
+
 .PHONY: clean
 clean:
 	rm -rf build
@@ -32,6 +35,7 @@ build/CMakeCache.txt:
 
 .PHONY: install-pkgs
 install-pkgs: rebuild-cmake
+	$(TOIT) pkg install
 	cmake --build build --target install-pkgs
 
 .PHONY: test
@@ -58,10 +62,10 @@ build/firmware.envelope: build/app.snapshot build/setup.snapshot $(BASE_ENVELOPE
 	$(TOIT) tool firmware -e $@ container install app build/app.snapshot
 	$(TOIT) tool firmware -e $@ container install setup build/setup.snapshot
 
-build/app.snapshot: src/main.toit src/mode.toit package.lock
+build/app.snapshot: src/main.toit src/mode.toit package.lock | install-pkgs
 	mkdir -p $(dir $@)
 	$(TOIT) compile -O2 --snapshot -o $@ $<
 
-build/setup.snapshot: src/setup.toit src/mode.toit package.lock
+build/setup.snapshot: src/setup.toit src/mode.toit package.lock | install-pkgs
 	mkdir -p $(dir $@)
 	$(TOIT) compile -O2 --snapshot -o $@ $<

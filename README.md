@@ -225,7 +225,15 @@ main:
 ```
 
 `mode.run-setup` reboots the device into setup mode, and
-`mode.run-application` does the reverse. `mode.has-wifi-configuration`
-returns true if either the firmware was built with WiFi credentials
-(`wifi.ssid` in the firmware config) or `mode.mark-wifi-configured`
-has been called previously.
+`mode.run-application` does the reverse. If the running firmware was
+just installed over the air and hasn't been validated yet,
+`mode.run-setup` rolls back to the previous firmware instead.
+
+`mode.has-wifi-configuration` returns true if one of these holds:
+
+- The firmware was built with WiFi credentials. The nested `wifi` entry
+  of the firmware config, which `jag flash` and `toit tool firmware`
+  write, is checked first, and then a top-level `wifi.ssid`.
+- The firmware hasn't been validated yet. The application should then
+  try to connect with the credentials that are saved on the device.
+- `mode.mark-wifi-configured` has been called previously.
