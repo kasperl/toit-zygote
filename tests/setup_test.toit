@@ -2,9 +2,18 @@ import expect show *
 import net
 import http
 import encoding.json
+import system.firmware
 
 import zygote.mode as mode
 import zygote.setup as setup
+
+class FakeFirmwareConfig implements firmware.FirmwareConfig:
+  entries_/Map
+  constructor .entries_:
+  operator [] key/string -> any:
+    return entries_.get key
+  ubjson -> ByteArray:
+    return #[]
 
 class MockAccessPoint:
   ssid/string
@@ -18,6 +27,31 @@ read-body_ response/http.Response -> string:
   return bytes.to-string
 
 main:
+  expect-null (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {:}))
+  expect-equals "NestedNet" (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {
+    "wifi": {"wifi.ssid": "NestedNet", "wifi.password": "secret"},
+  }))
+  expect-equals "FlatNet" (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {
+    "wifi.ssid": "FlatNet",
+  }))
+  expect-equals "NestedNet" (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {
+    "wifi": {"wifi.ssid": "NestedNet"},
+    "wifi.ssid": "FlatNet",
+  }))
+  expect-equals "FlatNet" (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {
+    "wifi": {"wifi.ssid": ""},
+    "wifi.ssid": "FlatNet",
+  }))
+  expect-null (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {
+    "wifi": "not-a-map",
+  }))
+  expect-null (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {
+    "wifi": {"wifi.ssid": ""},
+  }))
+  expect-null (mode.extract-firmware-wifi-ssid (FakeFirmwareConfig {
+    "wifi.ssid": "",
+  }))
+
   expect (mode.is-missing-wifi-configuration-error "WIFI_CONNECT_FAILED: wifi ssid not provided")
   expect (not mode.is-missing-wifi-configuration-error "WIFI_CONNECT_FAILED: auth_fail")
 
