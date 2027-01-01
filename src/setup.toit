@@ -102,7 +102,7 @@ run-captive-portal-setup --ssid/string=DEFAULT-SSID_ --password/string=DEFAULT-P
 
 run_ timeout/Duration? --ssid/string --password/string:
   log.info "scanning for wifi access points"
-  channels := ByteArray 12: it + 1
+  channels := ByteArray 13: it + 1
   access-points/List := []
   scan-exception := catch:
     access-points = wifi.scan channels
